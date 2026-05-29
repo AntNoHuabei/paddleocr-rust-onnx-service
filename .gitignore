@@ -1,0 +1,7 @@
+/target
+/.venv
+/.venv310
+/models
+ocr_result.json
+/dist/paddleocr-rust-onnx-service/
+/dist/*.zip

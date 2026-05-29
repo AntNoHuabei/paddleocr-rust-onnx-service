@@ -19,7 +19,7 @@ use axum::{
 use base64::{Engine as _, engine::general_purpose};
 use clap::Parser;
 use image::ImageReader;
-use ocr::{OcrEngine, OcrLine};
+use ocr::{ExecutionProvider, OcrEngine, OcrLine};
 use serde::{Deserialize, Serialize};
 use tracing::{error, info};
 
@@ -37,6 +37,33 @@ struct Args {
 
     #[arg(long, default_value = "models/onnx/PP-OCRv5_server_rec")]
     rec_model_dir: PathBuf,
+
+    #[arg(long, value_enum, default_value_t = ExecutionProviderArg::Cpu)]
+    execution_provider: ExecutionProviderArg,
+}
+
+#[derive(clap::ValueEnum, Clone, Debug)]
+enum ExecutionProviderArg {
+    Cpu,
+    Directml,
+}
+
+impl std::fmt::Display for ExecutionProviderArg {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Cpu => "cpu",
+            Self::Directml => "directml",
+        })
+    }
+}
+
+impl From<ExecutionProviderArg> for ExecutionProvider {
+    fn from(value: ExecutionProviderArg) -> Self {
+        match value {
+            ExecutionProviderArg::Cpu => ExecutionProvider::Cpu,
+            ExecutionProviderArg::Directml => ExecutionProvider::DirectML,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -49,6 +76,7 @@ struct HealthResponse {
     ok: bool,
     det_model: String,
     rec_model: String,
+    execution_provider: String,
 }
 
 #[derive(Deserialize)]
@@ -109,15 +137,23 @@ async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt::init();
 
     let args = Args::parse();
-    let engine = OcrEngine::new(&args.det_model_dir, &args.rec_model_dir)
-        .with_context(|| "failed to initialize OCR engine")?;
+    let engine = OcrEngine::new_with_execution_provider(
+        &args.det_model_dir,
+        &args.rec_model_dir,
+        args.execution_provider.into(),
+    )
+    .with_context(|| "failed to initialize OCR engine")?;
     let model_names = engine.model_names();
+    let execution_provider = engine.execution_provider().as_str().to_string();
     let state = AppState {
         engine: Arc::new(Mutex::new(engine)),
     };
 
     let app = Router::new()
-        .route("/healthz", get(move || healthz(model_names)))
+        .route(
+            "/healthz",
+            get(move || healthz(model_names, execution_provider)),
+        )
         .route("/v1/ocr", post(ocr))
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .with_state(state);
@@ -129,11 +165,15 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn healthz(model_names: (String, String)) -> Json<HealthResponse> {
+async fn healthz(
+    model_names: (String, String),
+    execution_provider: String,
+) -> Json<HealthResponse> {
     Json(HealthResponse {
         ok: true,
         det_model: model_names.0,
         rec_model: model_names.1,
+        execution_provider,
     })
 }
 

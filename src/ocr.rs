@@ -12,6 +12,7 @@ use image::{
 };
 use ndarray::Array4;
 use ort::{
+    ep,
     session::Session,
     value::{TensorRef, TensorValueType},
 };
@@ -68,17 +69,22 @@ pub struct OcrEngine {
     rec_input_name: String,
     det_config: DetConfig,
     rec_config: RecConfig,
+    execution_provider: ExecutionProvider,
 }
 
 impl OcrEngine {
-    pub fn new(det_model_dir: &Path, rec_model_dir: &Path) -> anyhow::Result<Self> {
+    pub fn new_with_execution_provider(
+        det_model_dir: &Path,
+        rec_model_dir: &Path,
+        execution_provider: ExecutionProvider,
+    ) -> anyhow::Result<Self> {
         let det_model = model_file(det_model_dir, "inference.onnx")?;
         let rec_model = model_file(rec_model_dir, "inference.onnx")?;
         let det_config = parse_det_config(&read_config(det_model_dir)?)?;
         let rec_config = parse_rec_config(&read_config(rec_model_dir)?)?;
 
-        let det_session = Session::builder()?.commit_from_file(&det_model)?;
-        let rec_session = Session::builder()?.commit_from_file(&rec_model)?;
+        let det_session = session_builder(execution_provider)?.commit_from_file(&det_model)?;
+        let rec_session = session_builder(execution_provider)?.commit_from_file(&rec_model)?;
         let det_input_name = first_input_name(&det_session)?;
         let rec_input_name = first_input_name(&rec_session)?;
 
@@ -89,6 +95,7 @@ impl OcrEngine {
             rec_input_name,
             det_config,
             rec_config,
+            execution_provider,
         })
     }
 
@@ -97,6 +104,10 @@ impl OcrEngine {
             self.det_config.model_name.clone(),
             self.rec_config.model_name.clone(),
         )
+    }
+
+    pub fn execution_provider(&self) -> ExecutionProvider {
+        self.execution_provider
     }
 
     pub fn predict(&mut self, image: &RgbImage) -> anyhow::Result<Vec<OcrLine>> {
@@ -140,6 +151,33 @@ impl OcrEngine {
         let tensor = output.downcast_ref::<TensorValueType<f32>>()?;
         let (shape, data) = tensor.extract_tensor();
         decode_ctc(data, shape, &self.rec_config.char_dict)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExecutionProvider {
+    Cpu,
+    DirectML,
+}
+
+impl ExecutionProvider {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Cpu => "cpu",
+            Self::DirectML => "directml",
+        }
+    }
+}
+
+fn session_builder(
+    execution_provider: ExecutionProvider,
+) -> anyhow::Result<ort::session::builder::SessionBuilder> {
+    let builder = Session::builder()?;
+    match execution_provider {
+        ExecutionProvider::Cpu => Ok(builder),
+        ExecutionProvider::DirectML => builder
+            .with_execution_providers([ep::DirectML::default().build()])
+            .map_err(|err| anyhow::anyhow!("{err}")),
     }
 }
 

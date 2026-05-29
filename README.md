@@ -47,6 +47,12 @@ layout and is the recommended path here.
 cargo run -- --host 127.0.0.1 --port 8088
 ```
 
+Use DirectML on Windows GPU hardware:
+
+```powershell
+cargo run --release -- --host 127.0.0.1 --port 8088 --execution-provider directml
+```
+
 To validate with the official mobile ONNX models downloaded under `models\onnx`:
 
 ```powershell
